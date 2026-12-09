@@ -1,126 +1,226 @@
-// Secret Santa API for Vercel. Storage: Upstash Redis (REST) added from the Vercel Marketplace.
-const crypto = require("crypto");
 
-const URL_ = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-const TOK = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-const ORG = process.env.ORGANISER_KEY || "";
+const REDIS_URL =
+  process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 
-async function r(...cmd) {
-  const x = await fetch(URL_, {
-    method: "POST",
-    headers: { Authorization: "Bearer " + TOK },
-    body: JSON.stringify(cmd),
-  });
-  const j = await x.json();
-  if (j.error) throw new Error(j.error);
-  return j.result;
-}
-async function hall(key) {
-  const a = (await r("HGETALL", key)) || [];
-  const o = {};
-  for (let i = 0; i < a.length; i += 2) o[a[i]] = a[i + 1];
-  return o;
-}
-const pidOf = (t) =>
-  crypto.createHash("sha256").update(String(t) + (ORG || "santa")).digest("hex").slice(0, 10);
-const isOrg = (k) => !!ORG && typeof k === "string" && k === ORG;
+const REDIS_TOKEN =
+  process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 
-function derange(n) {
-  let a;
-  do {
-    a = [...Array(n).keys()];
-    for (let i = n - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [a[i], a[j]] = [a[j], a[i]];
-    }
-  } while (a.some((v, i) => v === i)); // nobody gets themselves; everyone gets exactly one, so no repeats
-  return a;
-}
+const ORGANISER_KEY = process.env.ORGANISER_KEY;
+const DB_KEY = "secret-santa-game-v1";
 
-async function getState(token, key) {
-  const meta = await hall("santa:meta");
-  const raw = await hall("santa:players");
-  const players = Object.keys(raw)
-    .map((pid) => ({ pid, ...JSON.parse(raw[pid]) }))
-    .sort((a, b) => a.t - b.t);
-  const out = {
-    started: meta.started === "1",
-    org: isOrg(key),
-    players: players.map((p) => ({ name: p.name, drawn: !!p.drawn })),
-    me: null,
-  };
-  if (token) {
-    const mine = raw[pidOf(token)];
-    if (mine) {
-      const m = JSON.parse(mine);
-      out.me = { name: m.name, drawn: !!m.drawn };
-      if (m.drawn) out.me.target = await r("HGET", "santa:assign", pidOf(token)); // only your own, only after you revealed it
-    }
+async function redis(command, ...args) {
+  if (!REDIS_URL || !REDIS_TOKEN) {
+    throw new Error("Storage is not connected. Check Upstash settings.");
   }
-  return out;
+
+  const url =
+    REDIS_URL.replace(/\/$/, "") +
+    "/" +
+    [command, ...args].map(encodeURIComponent).join("/");
+
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${REDIS_TOKEN}` }
+  });
+
+  const result = await response.json();
+
+  if (!response.ok || result.error) {
+    throw new Error(result.error || "Database error.");
+  }
+
+  return result.result;
+}
+
+async function getGame() {
+  const data = await redis("GET", DB_KEY);
+
+  if (!data) {
+    return { started: false, players: [], assignments: {}, drawn: [] };
+  }
+
+  return JSON.parse(data);
+}
+
+async function saveGame(game) {
+  await redis("SET", DB_KEY, JSON.stringify(game));
+}
+
+function makeResponse(game, token, isOrganiser) {
+  const player = game.players.find(p => p.token === token);
+  const hasDrawn = player && game.drawn.includes(token);
+
+  return {
+    started: game.started,
+    org: isOrganiser,
+    players: game.players.map(p => ({
+      name: p.name,
+      drawn: game.drawn.includes(p.token)
+    })),
+    me: player
+      ? {
+          name: player.name,
+          drawn: Boolean(hasDrawn),
+          target: hasDrawn ? game.assignments[token] : undefined
+        }
+      : null
+  };
+}
+
+function requireOrganiser(req) {
+  return Boolean(
+    ORGANISER_KEY &&
+    req.body.key &&
+    req.body.key === ORGANISER_KEY
+  );
 }
 
 module.exports = async (req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-  if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
-  if (!URL_ || !TOK) return res.status(500).json({ error: "Storage is not connected yet." });
-  try {
-    const b = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
-    const { action, token, key } = b;
-    const meta = await hall("santa:meta");
-    const started = meta.started === "1";
+  res.setHeader("Content-Type", "application/json");
 
-    if (action === "state") return res.json(await getState(token, key));
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ error: "POST only." });
+  }
+
+  try {
+    const { action, token, name } = req.body || {};
+
+    if (!token || typeof token !== "string") {
+      return res.status(400).json({ error: "Missing player token." });
+    }
+
+    const isOrganiser = requireOrganiser(req);
+    const game = await getGame();
+
+    if (action === "state") {
+      return res.status(200).json(
+        makeResponse(game, token, isOrganiser)
+      );
+    }
 
     if (action === "join") {
-      if (!token || String(token).length < 16) return res.status(400).json({ error: "Bad session." });
-      if (started) return res.status(400).json({ error: "The draw has already started." });
-      const name = String(b.name || "").trim().slice(0, 30);
-      if (!name) return res.status(400).json({ error: "Please type your name." });
-      const raw = await hall("santa:players");
-      const me = pidOf(token);
-      const dup = Object.keys(raw).some((p) => p !== me && JSON.parse(raw[p]).name.toLowerCase() === name.toLowerCase());
-      if (dup) return res.status(400).json({ error: "That name is taken. Add an initial." });
-      await r("HSET", "santa:players", me, JSON.stringify({ name, drawn: false, t: Date.now() }));
-      return res.json(await getState(token, key));
+      if (game.started) {
+        return res.status(400).json({
+          error: "The draw has started. New players cannot join."
+        });
+      }
+
+      const cleanName = String(name || "").trim().slice(0, 30);
+
+      if (!cleanName) {
+        return res.status(400).json({ error: "Please enter your name." });
+      }
+
+      const existing = game.players.find(
+        p => p.name.toLowerCase() === cleanName.toLowerCase()
+      );
+
+      if (existing && existing.token !== token) {
+        return res.status(400).json({
+          error: "That name has already been registered."
+        });
+      }
+
+      if (!existing) {
+        game.players.push({ name: cleanName, token });
+        await saveGame(game);
+      }
+
+      return res.status(200).json(
+        makeResponse(game, token, isOrganiser)
+      );
     }
 
     if (action === "start") {
-      if (!isOrg(key)) return res.status(403).json({ error: "Organisers only." });
-      if (started) return res.status(400).json({ error: "Already started." });
-      const raw = await hall("santa:players");
-      const pids = Object.keys(raw);
-      if (pids.length < 3) return res.status(400).json({ error: "Need at least 3 players." });
-      const names = pids.map((p) => JSON.parse(raw[p]).name);
-      const perm = derange(pids.length);
-      const args = [];
-      pids.forEach((p, i) => args.push(p, names[perm[i]]));
-      await r("HSET", "santa:assign", ...args);
-      await r("HSET", "santa:meta", "started", "1");
-      return res.json(await getState(token, key));
+      if (!isOrganiser) {
+        return res.status(403).json({ error: "Organiser access required." });
+      }
+
+      if (game.started) {
+        return res.status(400).json({ error: "The draw has already started." });
+      }
+
+      if (game.players.length < 3) {
+        return res.status(400).json({
+          error: "At least 3 players are required."
+        });
+      }
+
+      const shuffled = [...game.players];
+
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+
+      // Each player gets the next person in the shuffled circle.
+      // This guarantees nobody gets themselves.
+      game.assignments = {};
+
+      shuffled.forEach((player, index) => {
+        const next = shuffled[(index + 1) % shuffled.length];
+        game.assignments[player.token] = next.name;
+      });
+
+      game.started = true;
+      game.drawn = [];
+
+      await saveGame(game);
+
+      return res.status(200).json(
+        makeResponse(game, token, isOrganiser)
+      );
     }
 
     if (action === "reveal") {
-      if (!started) return res.status(400).json({ error: "Draw has not started." });
-      const me = pidOf(token);
-      const mine = await r("HGET", "santa:players", me);
-      if (!mine) return res.status(403).json({ error: "You are not in this game." });
-      const m = JSON.parse(mine);
-      m.drawn = true;
-      await r("HSET", "santa:players", me, JSON.stringify(m));
-      return res.json(await getState(token, key));
+      if (!game.started) {
+        return res.status(400).json({ error: "The draw has not started." });
+      }
+
+      const player = game.players.find(p => p.token === token);
+
+      if (!player) {
+        return res.status(403).json({
+          error: "You are not registered in this game."
+        });
+      }
+
+      if (!game.drawn.includes(token)) {
+        game.drawn.push(token);
+        await saveGame(game);
+      }
+
+      return res.status(200).json(
+        makeResponse(game, token, isOrganiser)
+      );
     }
 
     if (action === "reset") {
-      if (!isOrg(key)) return res.status(403).json({ error: "Organisers only." });
-      await r("DEL", "santa:players");
-      await r("DEL", "santa:assign");
-      await r("DEL", "santa:meta");
-      return res.json(await getState(token, key));
+      if (!isOrganiser) {
+        return res.status(403).json({ error: "Organiser access required." });
+      }
+
+      const freshGame = {
+        started: false,
+        players: [],
+        assignments: {},
+        drawn: []
+      };
+
+      await saveGame(freshGame);
+
+      return res.status(200).json(
+        makeResponse(freshGame, token, true)
+      );
     }
 
     return res.status(400).json({ error: "Unknown action." });
-  } catch (e) {
-    return res.status(500).json({ error: "Server error. Please try again." });
+
+  } catch (error) {
+    console.error("Secret Santa API:", error);
+
+    return res.status(500).json({
+      error: error.message || "Server error."
+    });
   }
 };
