@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Secret Santa</title>
+<meta name="claude:search" content="A Christmas-themed Secret Santa app in red and green. Everyone joins from their own device and gets one private name, with gift ideas by interest and budget.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0f3d2a;--bg2:#0a2a1d;--card:#fffaf0;--ink:#2b1b17;--red:#c8102e;--red2:#9b0b22;--green:#1e7a4a;--gold:#e8b94a;--muted:#6b5a54;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--card:#fdf3e3}}
+:root[data-theme="dark"]{--card:#fdf3e3}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;min-height:100vh;font-family:Georgia,"Times New Roman",serif;color:var(--ink);background:radial-gradient(circle at top,var(--bg) 0%,var(--bg2) 100%) fixed;background-color:var(--bg2)}
+.snow{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:0}
+.snow span{position:absolute;top:-10%;color:#fff;opacity:.7;animation:fall linear infinite}
+@keyframes fall{to{transform:translateY(115vh) rotate(360deg)}}
+.wrap{position:relative;z-index:1;max-width:560px;margin:0 auto;padding:20px 16px 48px}
+h1{color:#fff;text-align:center;font-size:2rem;margin:8px 0 2px;text-shadow:0 2px 0 var(--red2)}
+.sub{color:#cfe8d8;text-align:center;margin:0 0 18px;font-style:italic}
+.card{background:var(--card);border-radius:18px;padding:20px;border:3px solid var(--red);box-shadow:0 8px 24px rgba(0,0,0,.35);margin-bottom:16px}
+.card h2{margin:0 0 10px;color:var(--red2);font-size:1.3rem}
+.ribbon{height:8px;border-radius:4px;background:repeating-linear-gradient(45deg,var(--red) 0 12px,#fff 12px 24px,var(--green) 24px 36px);margin-bottom:14px}
+input[type=text]{width:100%;padding:12px;border:2px solid var(--green);border-radius:10px;font:inherit;font-size:1rem;background:#fff;color:var(--ink)}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:12px 16px;font-size:1rem;font-weight:bold;color:#fff;background:var(--red)}
+button:hover{background:var(--red2)}
+button.g{background:var(--green)}button.g:hover{background:#155c37}
+button.o{background:transparent;color:var(--red2);border:2px solid var(--red)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:8px}.row input{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.chip{display:inline-flex;align-items:center;gap:6px;background:#fff;border:2px solid var(--green);color:var(--green);padding:6px 12px;border-radius:999px;font-weight:bold}
+.chip button{background:none;color:var(--red);padding:0 2px;font-size:1.1rem}
+.chip button:hover{background:none}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px}
+.grid button{padding:16px 8px}
+.grid button.done{background:#cfc6b8;color:#6b5a54;text-decoration:line-through}
+.big{text-align:center;font-size:2.2rem;color:var(--red);margin:10px 0;font-weight:bold;word-break:break-word}
+.note{color:var(--muted);font-size:.9rem;text-align:center}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.tab{background:#fff;color:var(--green);border:2px solid var(--green);padding:6px 10px;font-size:.9rem}
+.tab.on{background:var(--green);color:#fff}
+.tab:hover{background:var(--green);color:#fff}
+.ideas{list-style:none;padding:0;margin:10px 0 0}
+.ideas li{background:#fff;border-left:5px solid var(--red);padding:10px 12px;margin-bottom:8px;border-radius:6px}
+.hide{display:none}.pl{display:flex;justify-content:space-between;padding:8px 12px;background:#fff;border-radius:8px;margin-bottom:6px;border-left:5px solid var(--green)}.ai{white-space:pre-wrap;background:#fff;border-left:5px solid var(--gold);padding:10px 12px;border-radius:6px;margin-top:10px}
+.warn{background:#fff3cd;border:2px solid var(--gold);border-radius:10px;padding:12px;margin:12px 0;text-align:center}
+.foot{text-align:center;margin-top:8px}
+.foot button{background:none;color:#cfe8d8;text-decoration:underline;font-weight:normal;font-size:.9rem}
+.foot button:hover{background:none;color:#fff}
+</style>
+</head>
+<body>
+<div class="snow" id="snow" aria-hidden="true"></div>
+<div class="wrap">
+  <h1>🎅 Secret Santa 🎄</h1>
+  <p class="sub">Join from your own device. Draw a name. Keep it secret.</p>
+  <div id="app"><div class="card"><p class="note">Loading…</p></div></div>
+</div>
+<script>
+(function(){
+var $=function(id){return document.getElementById(id);};
+function esc(s){var d=document.createElement("div");d.textContent=String(s==null?"":s);return d.innerHTML;}
+var sn=$("snow"),h="";for(var i=0;i<24;i++){h+='<span style="left:'+(Math.random()*100)+'%;font-size:'+(10+Math.random()*14)+'px;animation-duration:'+(8+Math.random()*10)+'s;animation-delay:-'+(Math.random()*12)+'s">❄</span>';}
+sn.innerHTML=h;
+
+var IDEAS={
+"Foodie":{Low:["Gourmet hot chocolate or masala chai set","Homemade cookies in a pretty tin"],Mid:["Artisan chocolate box","Flavoured olive oil or spice gift set"],High:["Premium dry fruit hamper","Cooking class voucher"]},
+"Bookworm":{Low:["Bookmark set with a mini notebook","Secondhand classic in good condition"],Mid:["Bestselling novel plus a reading light","Journal with a nice pen"],High:["E-reader sleeve and bestseller combo","Audiobook subscription"]},
+"Tech":{Low:["Phone stand or cable organiser","Cute screen-cleaning kit"],Mid:["Mini Bluetooth speaker","Wireless charging pad"],High:["Good earbuds","Smart plug or smart bulb set"]},
+"Cozy":{Low:["Fuzzy socks","Scented candle"],Mid:["Soft throw blanket","Mug with a tea sampler"],High:["Weighted blanket","Aroma diffuser with oils"]},
+"Fitness":{Low:["Skipping rope or resistance band","Sports water bottle"],Mid:["Yoga mat","Gym bag or sling"],High:["Fitness band","Massage gun"]},
+"Creative":{Low:["Sketchbook with nice pencils","Origami or DIY craft kit"],Mid:["Watercolour set","Mini canvas painting kit"],High:["Instant camera","Calligraphy or pottery workshop"]},
+"Funny":{Low:["Quirky desk toy","Silly socks or a pun mug"],Mid:["Board game for the group","Personalised funny photo mug"],High:["Karaoke mic","Custom caricature portrait"]}
+};
+var TIERS={Low:"Low (under ₹500)",Mid:"Mid (₹500–1,500)",High:"Splurge (₹1,500+)"};
+
+function store(k,v){try{if(v===undefined)return localStorage.getItem(k);if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v);}catch(e){}return null;}
+var TOKEN=store("santa_token");
+if(!TOKEN){TOKEN=(window.crypto&&crypto.randomUUID?crypto.randomUUID():String(Math.random()).slice(2)+Date.now())+Math.random().toString(36).slice(2);store("santa_token",TOKEN);}
+var KEY=store("santa_key")||"";
+
+var S=null,err="",msg="",typed="",tab="Foodie",tier="Low",confirmDraw=false,confirmReset=false,showKey=false,keyTyped="",busy=false,last="";
+
+async function api(body){
+  var r=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({token:TOKEN,key:KEY},body))});
+  var j=await r.json();
+  if(!r.ok)throw new Error(j.error||"Something went wrong.");
+  return j;
+}
+async function load(){
+  try{var j=await api({action:"state"});err="";var sig=JSON.stringify(j);if(sig!==last||S===null){last=sig;S=j;render();}}
+  catch(e){if(!S){err=e.message;render();}}
+}
+async function act(body,after){
+  busy=true;msg="";render();
+  try{S=await api(body);last=JSON.stringify(S);if(after)after();}catch(e){msg=e.message;}
+  busy=false;render();
+}
+
+function ideasHTML(){
+  var t="",tr="";
+  Object.keys(IDEAS).forEach(function(c){t+='<button class="tab'+(c===tab?' on':'')+'" data-tab="'+c+'">'+c+'</button>';});
+  Object.keys(TIERS).forEach(function(k){tr+='<button class="tab'+(k===tier?' on':'')+'" data-tier="'+k+'">'+TIERS[k]+'</button>';});
+  return '<div class="tabs">'+t+'</div><div class="tabs">'+tr+'</div><ul class="ideas">'+IDEAS[tab][tier].map(function(x){return "<li>🎁 "+x+"</li>";}).join("")+'</ul>';
+}
+function listHTML(){
+  return S.players.map(function(p){return '<div class="pl"><span>'+esc(p.name)+'</span><span>'+(S.started?(p.drawn?'✓ drawn':'⏳ waiting'):'✓ registered')+'</span></div>';}).join("")||'<p class="note">Nobody has joined yet.</p>';
+}
+function render(){
+  var app=$("app");
+  if(err){app.innerHTML='<div class="card"><h2>Can’t connect</h2><p>'+esc(err)+'</p></div>';return;}
+  if(!S){app.innerHTML='<div class="card"><p class="note">Loading…</p></div>';return;}
+  var n=S.players.length,drawn=S.players.filter(function(p){return p.drawn;}).length,m=S.me,html="";
+  if(!S.started){
+    html+=m?'<div class="card"><div class="ribbon"></div><h2>You’re in, '+esc(m.name)+'! 🎉</h2><p class="note">Waiting for everyone to join. The organiser starts the draw.</p></div>'
+    :'<div class="card"><div class="ribbon"></div><h2>Join the game</h2><div class="row"><input type="text" id="nm" maxlength="30" placeholder="Your name" value="'+esc(typed)+'"><button id="join"'+(busy?' disabled':'')+'>Join</button></div></div>';
+    html+='<div class="card"><h2>Players ('+n+')</h2>'+listHTML()+'</div>';
+    if(S.org)html+='<div class="card"><h2>🎩 Organiser</h2><p class="note">'+(n<3?'Need at least 3 players to start.':'Once everyone has joined, lock the list and start the draw.')+'</p><button class="g" id="start" style="width:100%"'+(n<3||busy?' disabled':'')+'>🔒 Lock list &amp; start the draw</button></div>';
+  }else{
+    if(m&&m.drawn){
+      html+='<div class="card"><div class="ribbon"></div><h2>🤫 Shhh, '+esc(m.name)+'…</h2><p class="note">You are Secret Santa for</p><div class="big">'+esc(m.target)+'</div><p class="note">Only you can see this. Open this page on the same device to check it again.</p><h2 style="margin-top:18px">🎁 What to give?</h2><div id="ideas">'+ideasHTML()+'</div></div>';
+    }else if(m){
+      html+='<div class="card"><div class="ribbon"></div><h2>Ready, '+esc(m.name)+'?</h2>'+(confirmDraw?'<div class="warn">👀 Make sure nobody is looking at your screen. Your pick is private to you.</div><button class="g" style="width:100%;margin-bottom:8px" id="go"'+(busy?' disabled':'')+'>Reveal my Secret Santa pick</button><button class="o" style="width:100%" id="cancel">Not yet</button>':'<button style="width:100%" id="draw">🎲 Draw my name</button>')+'</div><div class="card"><h2>🎁 Gift ideas</h2><div id="ideas">'+ideasHTML()+'</div></div>';
+    }else{
+      html+='<div class="card"><h2>Draw in progress</h2><p>The draw has started and the player list is locked. Ask the organiser if you were left out.</p></div>';
+    }
+    html+='<div class="card"><h2>Progress: '+drawn+' of '+n+' drawn</h2>'+listHTML()+(n>0&&drawn===n?'<p class="note">🎉 Everyone has drawn! Happy gifting!</p>':'')+'</div>';
+  }
+  if(msg)html+='<p class="note" style="color:#fff">'+esc(msg)+'</p>';
+  if(S.org){
+    html+='<div class="foot">'+(confirmReset?'<div class="warn">Reset the game? All names and draws will be erased.<br><br><button id="yes">Yes, reset</button> <button class="g" id="no">Cancel</button></div>':'<button id="reset">Reset game</button>')+'</div>';
+  }else{
+    html+='<div class="foot">'+(showKey?'<div class="card"><div class="row"><input type="text" id="kk" placeholder="Organiser key" value="'+esc(keyTyped)+'"><button id="okk">OK</button></div></div>':'<button id="orgbtn">I’m an organiser</button>')+'</div>';
+  }
+  app.innerHTML=html;bind();
+}
+function bind(){
+  var g=function(id,fn){var e=$(id);if(e)e.onclick=fn;};
+  var nm=$("nm");if(nm){nm.oninput=function(){typed=nm.value;};nm.onkeydown=function(e){if(e.key==="Enter")join();};}
+  var kk=$("kk");if(kk){kk.oninput=function(){keyTyped=kk.value;};kk.onkeydown=function(e){if(e.key==="Enter")setKey();};}
+  g("join",join);g("start",function(){act({action:"start"});});
+  g("draw",function(){confirmDraw=true;render();});g("cancel",function(){confirmDraw=false;render();});
+  g("go",function(){act({action:"reveal"},function(){confirmDraw=false;});});
+  g("reset",function(){confirmReset=true;render();});g("no",function(){confirmReset=false;render();});
+  g("yes",function(){act({action:"reset"},function(){confirmReset=false;});});
+  g("orgbtn",function(){showKey=true;render();});g("okk",setKey);
+  document.querySelectorAll("[data-tab]").forEach(function(b){b.onclick=function(){tab=b.dataset.tab;$("ideas").innerHTML=ideasHTML();bind();};});
+  document.querySelectorAll("[data-tier]").forEach(function(b){b.onclick=function(){tier=b.dataset.tier;$("ideas").innerHTML=ideasHTML();bind();};});
+}
+function join(){var v=(typed||"").trim();if(!v){msg="Please type your name.";render();return;}act({action:"join",name:v});}
+async function setKey(){
+  KEY=keyTyped.trim();
+  try{var j=await api({action:"state"});if(j.org){store("santa_key",KEY);S=j;last=JSON.stringify(j);showKey=false;msg="";}else{KEY=store("santa_key")||"";msg="That key isn’t right.";}}catch(e){msg=e.message;}
+  render();
+}
+render();load();setInterval(load,4000);
+})();
+</script>
+</body>
+</html>
